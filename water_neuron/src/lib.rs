@@ -604,6 +604,31 @@ async fn configure_sns_voting_neuron() {
     );
 }
 
+/// What `process_pending_transfer` does with one pending transfer.
+#[derive(Debug, PartialEq, Eq)]
+enum TransferAction {
+    Skip,
+    Send { amount_e8s: u64, fee_e8s: u64 },
+}
+
+/// ICP leaves the queue only for the protocol's own accounts. Dispatch sweeps a skipped amount again.
+fn transfer_action(transfer: &PendingTransfer, icp_receivers: &[Account; 2]) -> TransferAction {
+    let fee_e8s = transfer.unit.fee();
+    if transfer.amount <= fee_e8s || transfer.receiver == NNS_GOVERNANCE_ID.into() {
+        return TransferAction::Skip;
+    }
+    if transfer.unit == Unit::ICP && !icp_receivers.contains(&transfer.receiver) {
+        return TransferAction::Skip;
+    }
+    let amount_e8s = transfer.amount - fee_e8s;
+    debug_assert!(amount_e8s > 0);
+    debug_assert_eq!(amount_e8s + fee_e8s, transfer.amount);
+    TransferAction::Send {
+        amount_e8s,
+        fee_e8s,
+    }
+}
+
 async fn process_pending_transfer() -> u64 {
     let mut error_count = 0;
 
@@ -614,6 +639,8 @@ async fn process_pending_transfer() -> u64 {
             .collect::<Vec<PendingTransfer>>()
     });
 
+    let icp_receivers = read_state(|s| [s.get_6m_neuron_account(), s.get_sns_account()]);
+
     for transfer in pending_transfers {
         if is_canister_stopping() {
             log!(
@@ -622,33 +649,36 @@ async fn process_pending_transfer() -> u64 {
             );
             return error_count;
         }
-        let (ledger_id, fee) = (transfer.unit.ledger_id(), transfer.unit.fee());
-        if transfer.amount <= fee || transfer.receiver == NNS_GOVERNANCE_ID.into() {
-            log!(
-                INFO,
-                "[process_pending_transfer] Impossible transfer with id {}, skipping.",
-                transfer.transfer_id
-            );
-            mutate_state(|s| {
-                process_event(
-                    s,
-                    EventType::TransferExecuted {
-                        transfer_id: transfer.transfer_id,
-                        block_index: None,
-                    },
+        // The Skip arm has to leave the iteration, since it yields no amount to send.
+        let (amount_e8s, fee_e8s) = match transfer_action(&transfer, &icp_receivers) {
+            TransferAction::Skip => {
+                log!(
+                    INFO,
+                    "[process_pending_transfer] Impossible transfer with id {}, skipping.",
+                    transfer.transfer_id
                 );
-            });
-        }
+                mutate_state(|s| {
+                    process_event(
+                        s,
+                        EventType::TransferExecuted {
+                            transfer_id: transfer.transfer_id,
+                            block_index: None,
+                        },
+                    );
+                });
+                continue;
+            }
+            TransferAction::Send {
+                amount_e8s,
+                fee_e8s,
+            } => (amount_e8s, fee_e8s),
+        };
         match crate::management::transfer(
             transfer.receiver,
-            transfer
-                .amount
-                .checked_sub(fee)
-                .expect("bug: all transfers should be greater than the fee")
-                .into(),
-            Some(Nat::from(fee)),
+            amount_e8s.into(),
+            Some(Nat::from(fee_e8s)),
             transfer.from_subaccount,
-            ledger_id,
+            transfer.unit.ledger_id(),
             transfer.memo,
         )
         .await
@@ -1363,5 +1393,76 @@ mod test {
                 }
             );
         });
+    }
+
+    #[test]
+    fn transfer_action_skips_only_impossible_transfers() {
+        use crate::state::NNS_GOVERNANCE_ID;
+        use crate::{TransferAction, transfer_action};
+
+        let transfer = |amount: u64, receiver: Account, unit: Unit| PendingTransfer {
+            transfer_id: 0,
+            from_subaccount: None,
+            memo: None,
+            amount,
+            receiver,
+            unit,
+        };
+        let user: Account = Principal::from_slice(&[7]).into();
+        let governance: Account = NNS_GOVERNANCE_ID.into();
+        let neuron_account = Account {
+            owner: NNS_GOVERNANCE_ID,
+            subaccount: Some([1; 32]),
+        };
+        let sns_account = Account {
+            owner: self_canister_id(),
+            subaccount: Some(SNS_GOVERNANCE_SUBACCOUNT),
+        };
+        let icp_receivers = [neuron_account, sns_account];
+        let fee_e8s = Unit::ICP.fee();
+        assert!(fee_e8s > 0);
+
+        // ICP goes to the protocol's accounts only, and only above the fee.
+        for receiver in icp_receivers {
+            assert_eq!(
+                transfer_action(&transfer(fee_e8s + 1, receiver, Unit::ICP), &icp_receivers),
+                TransferAction::Send {
+                    amount_e8s: 1,
+                    fee_e8s
+                }
+            );
+            assert_eq!(
+                transfer_action(&transfer(fee_e8s, receiver, Unit::ICP), &icp_receivers),
+                TransferAction::Skip
+            );
+            assert_eq!(
+                transfer_action(&transfer(fee_e8s - 1, receiver, Unit::ICP), &icp_receivers),
+                TransferAction::Skip
+            );
+        }
+        for receiver in [user, governance] {
+            assert_eq!(
+                transfer_action(&transfer(E8S, receiver, Unit::ICP), &icp_receivers),
+                TransferAction::Skip
+            );
+        }
+
+        // nICP is minted to users, with no fee, so only an empty transfer is impossible.
+        assert_eq!(Unit::NICP.fee(), 0);
+        assert_eq!(
+            transfer_action(&transfer(0, user, Unit::NICP), &icp_receivers),
+            TransferAction::Skip
+        );
+        assert_eq!(
+            transfer_action(&transfer(1, user, Unit::NICP), &icp_receivers),
+            TransferAction::Send {
+                amount_e8s: 1,
+                fee_e8s: 0
+            }
+        );
+        assert_eq!(
+            transfer_action(&transfer(E8S, governance, Unit::NICP), &icp_receivers),
+            TransferAction::Skip
+        );
     }
 }

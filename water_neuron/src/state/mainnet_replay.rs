@@ -112,8 +112,19 @@ fn should_replay_mainnet_events() {
     assert_eq!(finalized, state.withdrawal_finalized.len() as u64);
     assert_eq!(cancelled, state.withdrawal_cancelled.len() as u64);
 
+    // Every transfer still queued on mainnet is one the current rules send.
+    let icp_receivers = [state.get_6m_neuron_account(), state.get_sns_account()];
+    for transfer in state.pending_transfers.values() {
+        assert_ne!(
+            crate::transfer_action(transfer, &icp_receivers),
+            crate::TransferAction::Skip,
+            "pending transfer {transfer:?} would be skipped"
+        );
+    }
+
     println!(
-        "replayed {} events: {active} active, {finalized} finalized, {cancelled} cancelled withdrawals",
-        events.len()
+        "replayed {} events: {active} active, {finalized} finalized, {cancelled} cancelled withdrawals, {} pending transfers",
+        events.len(),
+        state.pending_transfers.len()
     );
 }
