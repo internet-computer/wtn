@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "mainnet_events"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+candid = "0.10.38"
+ic-agent = "0.49.2"
+serde = { version = "1.0.203", features = ["derive"] }
+tokio = { version = "1.38.0", features = ["macros", "rt-multi-thread"] }

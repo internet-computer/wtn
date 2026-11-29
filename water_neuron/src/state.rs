@@ -21,6 +21,8 @@ use strum_macros::EnumIter;
 pub mod audit;
 pub mod event;
 #[cfg(test)]
+mod mainnet_replay;
+#[cfg(test)]
 pub mod tests;
 
 thread_local! {
@@ -175,6 +177,8 @@ pub struct State {
     pub withdrawal_to_disburse: BTreeSet<WithdrawalId>,
     pub withdrawal_finalized: BTreeMap<WithdrawalId, u64>,
     pub withdrawal_id_to_request: BTreeMap<WithdrawalId, WithdrawalRequest>,
+    /// Every withdrawal neuron ever split, finished ones included, so a lookup can tell a finished
+    /// withdrawal from an unknown neuron.
     pub neuron_id_to_withdrawal_id: BTreeMap<NeuronId, WithdrawalId>,
 
     // Cancel Withdrawal
@@ -499,27 +503,6 @@ impl State {
         assert!(self.airdrop.remove(&caller).is_some());
     }
 
-    pub fn record_pending_neuron_transfer(&mut self, amount: u64, receiver: Account) {
-        let transfer_id = self.increment_transfer_id();
-        let unit = Unit::WTN;
-        assert!(amount >= unit.fee());
-
-        assert_eq!(
-            self.pending_transfers.insert(
-                transfer_id,
-                PendingTransfer {
-                    transfer_id,
-                    from_subaccount: None,
-                    amount,
-                    receiver,
-                    unit,
-                    memo: None
-                }
-            ),
-            None
-        );
-    }
-
     pub fn record_icp_pending_transfer(
         &mut self,
         from_subaccount: [u8; 32],
@@ -656,7 +639,6 @@ impl State {
             .clone();
 
         self.withdrawal_cancelled.insert(*withdrawal_id);
-        assert!(self.neuron_id_to_withdrawal_id.remove(&neuron_id).is_some());
 
         // Merging the neurons costs two times the ICP ledger transaction fee.
         // Once to calculate the effects of merging two neurons (step 1).
@@ -734,7 +716,10 @@ impl State {
                 .is_none()
         );
         assert!(self.to_disburse.remove(&neuron_id).is_some());
-        assert!(self.neuron_id_to_withdrawal_id.remove(&neuron_id).is_some());
+        assert_eq!(
+            self.neuron_id_to_withdrawal_id.get(&neuron_id),
+            Some(&withdrawal_id)
+        );
     }
 
     pub fn record_disbursed_maturity_neuron(&mut self, neuron_id: NeuronId, block_index: u64) {
@@ -749,7 +734,7 @@ impl State {
                 neuron_id,
                 DisburseRequest {
                     receiver: Account {
-                        owner: ic_cdk::api::canister_self(),
+                        owner: self_canister_id(),
                         subaccount: Some(neuron_kind.to_subaccount()),
                     },
                     neuron_id,

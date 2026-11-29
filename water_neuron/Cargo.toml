@@ -72,3 +72,9 @@ proptest.workspace = true
 prost.workspace = true
 tokio.workspace = true
 ic_wasm_utils = { path = "../ic_wasm_utils" }
+
+[lints.clippy]
+dbg_macro = "deny"
+let_underscore_must_use = "deny"
+todo = "deny"
+unimplemented = "deny"

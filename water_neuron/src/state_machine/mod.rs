@@ -13,6 +13,7 @@ use assert_matches::assert_matches;
 use candid::{CandidType, Deserialize, Encode, Nat, Principal};
 use cycles_minting_canister::CyclesCanisterInitPayload;
 use ic_base_types::PrincipalId;
+use ic_http_types::{HttpRequest, HttpResponse};
 use ic_icrc1_ledger::{
     ArchiveOptions, InitArgs as LedgerInitArgs, InitArgsBuilder as LedgerInitArgsBuilder,
     LedgerArgument,
@@ -906,6 +907,41 @@ impl WaterNeuron {
             .expect("failed to approve protocol canister"),
             Ok(_)
         );
+    }
+
+    /// Reads one gauge or counter from the water neuron's `/metrics` page.
+    async fn metric(&self, name: &str) -> f64 {
+        let response = self
+            .query::<HttpResponse>(
+                self.water_neuron_id,
+                "http_request",
+                HttpRequest {
+                    method: "GET".to_string(),
+                    url: "/metrics".to_string(),
+                    headers: vec![],
+                    body: Default::default(),
+                },
+            )
+            .await
+            .expect("failed to query /metrics");
+        assert_eq!(response.status_code, 200);
+
+        let body = String::from_utf8(response.body.into_vec()).expect("metrics are not UTF-8");
+        let values: Vec<f64> = body
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                (fields.next() == Some(name)).then(|| {
+                    let value = fields.next().expect("metric line without a value");
+                    value
+                        .parse::<f64>()
+                        .unwrap_or_else(|error| panic!("metric {name}={value}: {error}"))
+                })
+            })
+            .collect();
+        assert_eq!(values.len(), 1, "metric {name} not found once in:\n{body}");
+        values[0]
     }
 
     pub async fn balance_of(&self, canister_id: CanisterId, from: impl Into<Account>) -> Nat {

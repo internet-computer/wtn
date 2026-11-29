@@ -16,7 +16,8 @@ use crate::state::audit::process_event;
 use crate::state::event::EventType;
 use crate::state::{
     EIGHT_YEARS_NEURON_NONCE, ICP_LEDGER_ID, NNS_GOVERNANCE_ID, NeuronOrigin,
-    SIX_MONTHS_NEURON_NONCE, SNS_GOVERNANCE_SUBACCOUNT, TransferId, mutate_state, read_state,
+    SIX_MONTHS_NEURON_NONCE, SNS_GOVERNANCE_SUBACCOUNT, State, TransferId, mutate_state,
+    read_state,
 };
 use crate::storage::{
     are_rewards_distributed, get_rewards_ready_to_be_distributed, stable_sub_rewards,
@@ -28,7 +29,7 @@ use ic_nns_governance_api::{
     GovernanceError, ListNeurons, Neuron, Topic, governance_error::ErrorType,
     manage_neuron_response::Command as CommandResponse, neuron::DissolveState,
 };
-use icrc_ledger_client_cdk::{CdkRuntime, ICRC1Client};
+use icrc_ledger_client_cdk::ICRC1Client;
 use icrc_ledger_types::icrc1::account::Account;
 use icrc_ledger_types::icrc1::transfer::TransferError;
 use icrc_ledger_types::icrc2::transfer_from::TransferFromError;
@@ -40,6 +41,7 @@ use std::fmt;
 use std::time::Duration;
 use strum::IntoEnumIterator;
 
+pub mod calls;
 pub mod cbor;
 pub mod conversion;
 pub mod dashboard;
@@ -103,6 +105,7 @@ pub const CUT_MIN_PERCENT: u64 = 10;
 pub const CUT_MAX_PERCENT: u64 = 100;
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::disallowed_methods)]
 pub fn timestamp_nanos() -> u64 {
     ic_cdk::api::time()
 }
@@ -118,6 +121,7 @@ pub fn timestamp_nanos() -> u64 {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::disallowed_methods)]
 pub fn self_canister_id() -> Principal {
     ic_cdk::api::canister_self()
 }
@@ -459,7 +463,12 @@ pub fn timer() {
                         Err(_) => return,
                     };
 
-                    let _ = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await;
+                    if let Err(error) = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await {
+                        log!(
+                            INFO,
+                            "[RefreshShortTerm] failed to refresh the 6 month neuron: {error}"
+                        );
+                    }
                     if let Some(neuron_id_6m) = read_state(|s| s.neuron_id_6m)
                         && let Ok(main_neuron_6m_staked) = fetch_neuron_stake(neuron_id_6m.id).await
                     {
@@ -517,13 +526,23 @@ pub fn timer() {
 }
 
 pub async fn refresh_stakes() {
-    let _ = refresh_neuron(EIGHT_YEARS_NEURON_NONCE).await;
+    if let Err(error) = refresh_neuron(EIGHT_YEARS_NEURON_NONCE).await {
+        log!(
+            INFO,
+            "[refresh_stakes] failed to refresh the 8 year neuron: {error}"
+        );
+    }
     if let Some(neuron_id_8y) = read_state(|s| s.neuron_id_8y)
         && let Ok(neuron_8y_stake_e8s) = fetch_neuron_stake(neuron_id_8y.id).await
     {
         mutate_state(|s| s.main_neuron_8y_stake = neuron_8y_stake_e8s);
     }
-    let _ = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await;
+    if let Err(error) = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await {
+        log!(
+            INFO,
+            "[refresh_stakes] failed to refresh the 6 month neuron: {error}"
+        );
+    }
     if let Some(neuron_id_6m) = read_state(|s| s.neuron_id_6m)
         && let Ok(main_neuron_6m_staked) = fetch_neuron_stake(neuron_id_6m.id).await
     {
@@ -603,6 +622,52 @@ async fn configure_sns_voting_neuron() {
     );
 }
 
+/// What `process_pending_transfer` does with one pending transfer.
+#[derive(Debug, PartialEq, Eq)]
+enum TransferAction {
+    /// Recorded as executed without a block.
+    Skip,
+    /// Left pending, so an upgrade can still pay it.
+    Hold,
+    Send {
+        amount_e8s: u64,
+        fee_e8s: u64,
+    },
+}
+
+/// Each unit leaves the queue only for the receivers its creators record. Anything else is
+/// held, since its creator already counted the amount. A skip would lose it, a sweep recount it.
+fn transfer_action(transfer: &PendingTransfer, state: &State) -> TransferAction {
+    let fee_e8s = transfer.unit.fee();
+    if transfer.amount <= fee_e8s {
+        return TransferAction::Skip;
+    }
+    let receiver_recorded = match transfer.unit {
+        Unit::ICP => {
+            transfer.receiver == state.get_6m_neuron_account()
+                || transfer.receiver == state.get_sns_account()
+        }
+        Unit::NICP => {
+            transfer.from_subaccount.is_none()
+                && state
+                    .account_to_deposits
+                    .get(&transfer.receiver)
+                    .is_some_and(|transfer_ids| transfer_ids.contains(&transfer.transfer_id))
+        }
+        Unit::WTN => false,
+    };
+    if !receiver_recorded {
+        return TransferAction::Hold;
+    }
+    let amount_e8s = transfer.amount - fee_e8s;
+    debug_assert!(amount_e8s > 0);
+    debug_assert_eq!(amount_e8s + fee_e8s, transfer.amount);
+    TransferAction::Send {
+        amount_e8s,
+        fee_e8s,
+    }
+}
+
 async fn process_pending_transfer() -> u64 {
     let mut error_count = 0;
 
@@ -621,33 +686,42 @@ async fn process_pending_transfer() -> u64 {
             );
             return error_count;
         }
-        let (ledger_id, fee) = (transfer.unit.ledger_id(), transfer.unit.fee());
-        if transfer.amount <= fee || transfer.receiver == NNS_GOVERNANCE_ID.into() {
-            log!(
-                INFO,
-                "[process_pending_transfer] Impossible transfer with id {}, skipping.",
-                transfer.transfer_id
-            );
-            mutate_state(|s| {
-                process_event(
-                    s,
-                    EventType::TransferExecuted {
-                        transfer_id: transfer.transfer_id,
-                        block_index: None,
-                    },
+        // Only the Send arm yields an amount, so the others have to leave the iteration.
+        let (amount_e8s, fee_e8s) = match read_state(|s| transfer_action(&transfer, s)) {
+            TransferAction::Hold => {
+                log!(
+                    INFO,
+                    "[process_pending_transfer] Holding transfer to an unrecorded receiver: {transfer:?}"
                 );
-            });
-        }
+                continue;
+            }
+            TransferAction::Skip => {
+                log!(
+                    INFO,
+                    "[process_pending_transfer] Skipping transfer that cannot be paid: {transfer:?}"
+                );
+                mutate_state(|s| {
+                    process_event(
+                        s,
+                        EventType::TransferExecuted {
+                            transfer_id: transfer.transfer_id,
+                            block_index: None,
+                        },
+                    );
+                });
+                continue;
+            }
+            TransferAction::Send {
+                amount_e8s,
+                fee_e8s,
+            } => (amount_e8s, fee_e8s),
+        };
         match crate::management::transfer(
             transfer.receiver,
-            transfer
-                .amount
-                .checked_sub(fee)
-                .expect("bug: all transfers should be greater than the fee")
-                .into(),
-            Some(Nat::from(fee)),
+            amount_e8s.into(),
+            Some(Nat::from(fee_e8s)),
             transfer.from_subaccount,
-            ledger_id,
+            transfer.unit.ledger_id(),
             transfer.memo,
         )
         .await
@@ -692,7 +766,7 @@ async fn initialize_main_neuron(
     let target = Account {
         owner: NNS_GOVERNANCE_ID,
         subaccount: Some(compute_neuron_staking_subaccount_bytes(
-            ic_cdk::api::canister_self(),
+            self_canister_id(),
             neuron_nonce,
         )),
     };
@@ -1362,5 +1436,109 @@ mod test {
                 }
             );
         });
+    }
+
+    #[test]
+    fn transfer_action_sends_only_to_recorded_receivers() {
+        use crate::state::NNS_GOVERNANCE_ID;
+        use crate::{TransferAction, transfer_action};
+
+        let transfer =
+            |transfer_id: u64, amount: u64, receiver: Account, unit: Unit| PendingTransfer {
+                transfer_id,
+                from_subaccount: None,
+                memo: None,
+                amount,
+                receiver,
+                unit,
+            };
+        let user: Account = Principal::from_slice(&[7]).into();
+        let user_other: Account = Principal::from_slice(&[8]).into();
+        let governance: Account = NNS_GOVERNANCE_ID.into();
+        let transfer_id_recorded = 5;
+
+        let mut state = default_state();
+        state
+            .account_to_deposits
+            .insert(user, vec![transfer_id_recorded]);
+        let icp_receivers = [state.get_6m_neuron_account(), state.get_sns_account()];
+        assert_ne!(icp_receivers[0], icp_receivers[1]);
+        let fee_e8s = Unit::ICP.fee();
+        assert!(fee_e8s > 0);
+
+        // ICP goes to the protocol's accounts only, and only above the fee.
+        for receiver in icp_receivers {
+            assert_eq!(
+                transfer_action(&transfer(0, fee_e8s + 1, receiver, Unit::ICP), &state),
+                TransferAction::Send {
+                    amount_e8s: 1,
+                    fee_e8s
+                }
+            );
+            assert_eq!(
+                transfer_action(&transfer(0, fee_e8s, receiver, Unit::ICP), &state),
+                TransferAction::Skip
+            );
+            assert_eq!(
+                transfer_action(&transfer(0, fee_e8s - 1, receiver, Unit::ICP), &state),
+                TransferAction::Skip
+            );
+        }
+        // Unrecorded ICP is held. It blocks dispatch, which an upgrade releases.
+        for receiver in [user, governance] {
+            assert_eq!(
+                transfer_action(&transfer(0, E8S, receiver, Unit::ICP), &state),
+                TransferAction::Hold
+            );
+        }
+
+        // nICP is minted without a fee, to the account that recorded the transfer.
+        assert_eq!(Unit::NICP.fee(), 0);
+        assert_eq!(
+            transfer_action(&transfer(transfer_id_recorded, 1, user, Unit::NICP), &state),
+            TransferAction::Send {
+                amount_e8s: 1,
+                fee_e8s: 0
+            }
+        );
+        assert_eq!(
+            transfer_action(&transfer(transfer_id_recorded, 0, user, Unit::NICP), &state),
+            TransferAction::Skip
+        );
+        // An unrecorded nICP receiver is held, since the mint is already counted as circulating.
+        assert_eq!(
+            transfer_action(
+                &transfer(transfer_id_recorded + 1, E8S, user, Unit::NICP),
+                &state
+            ),
+            TransferAction::Hold
+        );
+        for receiver in [user_other, governance] {
+            assert_eq!(
+                transfer_action(
+                    &transfer(transfer_id_recorded, E8S, receiver, Unit::NICP),
+                    &state
+                ),
+                TransferAction::Hold
+            );
+        }
+        let minted_from_subaccount = PendingTransfer {
+            from_subaccount: Some([1; 32]),
+            ..transfer(transfer_id_recorded, E8S, user, Unit::NICP)
+        };
+        assert_eq!(
+            transfer_action(&minted_from_subaccount, &state),
+            TransferAction::Hold
+        );
+
+        // Nothing creates WTN transfers, so any is held.
+        assert_eq!(
+            transfer_action(&transfer(0, E8S, user, Unit::WTN), &state),
+            TransferAction::Hold
+        );
+        assert_eq!(
+            transfer_action(&transfer(0, Unit::WTN.fee(), user, Unit::WTN), &state),
+            TransferAction::Skip
+        );
     }
 }

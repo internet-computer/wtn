@@ -5,3 +5,5 @@ proptest-regressions
 artifacts/
 *.bin
 *pocket-ic
+water_neuron/test_resources/mainnet_events/
+

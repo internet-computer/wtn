@@ -1,3 +1,4 @@
+use crate::calls::CountingRuntime;
 use crate::guards::GuardPrincipal;
 use crate::logs::{DEBUG, INFO};
 use crate::management::{merge_neuron_into_six_months, start_dissolving, stop_dissolvement};
@@ -5,7 +6,7 @@ use crate::nns_types::{NeuronId, time_left_seconds};
 use crate::numeric::{ICP, nICP};
 use crate::state::audit::process_event;
 use crate::state::event::EventType;
-use crate::state::{mutate_state, read_state};
+use crate::state::{WithdrawalStatus, mutate_state, read_state};
 use crate::tasks::{TaskType, schedule_now};
 use crate::{
     CancelWithdrawalError, ConversionArg, ConversionError, DepositSuccess, ICP_LEDGER_ID,
@@ -17,7 +18,7 @@ use ic_nns_governance_api::{
     manage_neuron_response::Command as CommandResponse, manage_neuron_response::ConfigureResponse,
     manage_neuron_response::MergeResponse,
 };
-use icrc_ledger_client_cdk::{CdkRuntime, ICRC1Client};
+use icrc_ledger_client_cdk::ICRC1Client;
 use icrc_ledger_types::icrc1::account::Account;
 use icrc_ledger_types::icrc2::transfer_from::TransferFromArgs;
 
@@ -42,6 +43,48 @@ pub async fn cancel_withdrawal(
     let _guard_principal = GuardPrincipal::new(caller)
         .map_err(|guard_error| CancelWithdrawalError::GuardError { guard_error })?;
 
+    // Everything local state can answer is settled before the first call. Each call holds back a
+    // cycles reservation, and anyone can name any neuron id here.
+    let (icp_due, withdrawal_status) = match read_state(|s| {
+        s.neuron_id_to_withdrawal_id(neuron_id)
+            .map(|withdrawal_id| {
+                let request = s
+                    .withdrawal_id_to_request
+                    .get(&withdrawal_id)
+                    .cloned()
+                    .expect("bug: a withdrawal id without its request");
+                (request, s.get_withdrawal_status(withdrawal_id))
+            })
+    }) {
+        Some((withdrawal_request, withdrawal_status)) => {
+            // A principal owns all its subaccounts. The cancel mints back to the full receiver.
+            if withdrawal_request.receiver.owner != caller {
+                return Err(CancelWithdrawalError::BadCaller {
+                    message: "Caller is not the owner.".to_string(),
+                });
+            }
+            assert_eq!(withdrawal_request.neuron_id, Some(neuron_id));
+            (withdrawal_request.icp_due, withdrawal_status)
+        }
+        None => return Err(CancelWithdrawalError::RequestNotFound),
+    };
+
+    match withdrawal_status {
+        WithdrawalStatus::WaitingDissolvement {
+            neuron_id: status_neuron_id,
+        }
+        | WithdrawalStatus::WaitingToStartDissolving {
+            neuron_id: status_neuron_id,
+        } => assert_eq!(status_neuron_id, neuron_id),
+        WithdrawalStatus::ConversionDone { .. } => return Err(CancelWithdrawalError::TooLate),
+        WithdrawalStatus::Cancelled | WithdrawalStatus::NotFound => {
+            return Err(CancelWithdrawalError::RequestNotFound);
+        }
+        WithdrawalStatus::WaitingToSplitNeuron => {
+            unreachable!("bug: withdrawal {neuron_id:?} has a neuron but is waiting to split")
+        }
+    }
+
     let time_left = time_left_of(neuron_id).await?;
 
     // Buffer against the disbursement timer, scaled to the two-week delay: the old fourteen days
@@ -49,25 +92,6 @@ pub async fn cancel_withdrawal(
     if time_left < ONE_DAY_SECONDS {
         return Err(CancelWithdrawalError::TooLate);
     }
-
-    // Ownership is settled before the main neuron is read: the dissolve delay check below reports
-    // both neurons' remaining delays, which a caller who does not own this withdrawal has no claim
-    // to, and it costs a second governance call that a rejected caller never needs.
-    let icp_due = match read_state(|s| {
-        s.neuron_id_to_withdrawal_id
-            .get(&neuron_id)
-            .and_then(|withdrawal_id| s.withdrawal_id_to_request.get(withdrawal_id).cloned())
-    }) {
-        Some(withdrawal_request) => {
-            if withdrawal_request.receiver != caller.into() {
-                return Err(CancelWithdrawalError::BadCaller {
-                    message: "Caller is not the owner.".to_string(),
-                });
-            }
-            withdrawal_request.icp_due
-        }
-        None => return Err(CancelWithdrawalError::RequestNotFound),
-    };
 
     // An NNS merge gives the target `max(source, target)` dissolve delay. A withdrawal neuron split
     // off the main neuron before it dissolved further therefore drags the main neuron back up to
@@ -195,7 +219,7 @@ pub async fn nicp_to_icp(arg: ConversionArg) -> Result<WithdrawalSuccess, Conver
     }
 
     let client = ICRC1Client {
-        runtime: CdkRuntime,
+        runtime: CountingRuntime,
         ledger_canister_id: read_state(|s| s.nicp_ledger_id),
     };
 
@@ -209,7 +233,7 @@ pub async fn nicp_to_icp(arg: ConversionArg) -> Result<WithdrawalSuccess, Conver
             spender_subaccount: None,
             from: receiver,
             to: Account {
-                owner: ic_cdk::api::canister_self(),
+                owner: crate::self_canister_id(),
                 subaccount: None,
             },
             amount: Nat::from(arg.amount_e8s),
@@ -266,7 +290,7 @@ pub async fn icp_to_nicp(arg: ConversionArg) -> Result<DepositSuccess, Conversio
     }
 
     let client = ICRC1Client {
-        runtime: CdkRuntime,
+        runtime: CountingRuntime,
         ledger_canister_id: ICP_LEDGER_ID,
     };
 

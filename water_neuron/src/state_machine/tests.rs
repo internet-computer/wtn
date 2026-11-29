@@ -25,6 +25,45 @@ use ic_wasm_utils::water_neuron_wasm;
 use icrc_ledger_types::icrc1::account::Account;
 
 #[tokio::test]
+async fn should_count_outgoing_calls_in_metrics() {
+    let water_neuron = WaterNeuron::new().await;
+    water_neuron.advance_time_and_tick(60).await;
+
+    let calls_attempted_before = water_neuron.metric("outgoing_calls_attempted_total").await;
+
+    water_neuron
+        .approve(
+            water_neuron.minter,
+            water_neuron.icp_ledger_id,
+            water_neuron.water_neuron_id.into(),
+        )
+        .await;
+    assert_matches!(
+        water_neuron
+            .icp_to_nicp(water_neuron.minter, 1_000 * E8S)
+            .await,
+        Ok(_)
+    );
+
+    let calls_attempted_after = water_neuron.metric("outgoing_calls_attempted_total").await;
+    let calls_in_flight = water_neuron.metric("outgoing_calls_in_flight").await;
+    assert!(
+        calls_attempted_after > calls_attempted_before,
+        "the deposit's transfer_from was not counted: {calls_attempted_before} -> {calls_attempted_after}"
+    );
+    assert!(calls_in_flight >= 0.0);
+    assert!(calls_in_flight <= calls_attempted_after);
+
+    let cycle_balance = water_neuron.metric("cycle_balance").await;
+    let cycle_balance_liquid = water_neuron.metric("cycle_balance_liquid").await;
+    assert!(cycle_balance_liquid > 0.0);
+    assert!(
+        cycle_balance_liquid <= cycle_balance,
+        "liquid {cycle_balance_liquid} exceeds the balance {cycle_balance}"
+    );
+}
+
+#[tokio::test]
 async fn should_not_cancel_withdrawal_on_conversion_done() {
     let mut water_neuron = WaterNeuron::new().await;
     let caller = PrincipalId::new_user_test_id(212);
@@ -307,6 +346,182 @@ async fn should_cancel_withdrawal_while_voting() {
     let icp_to_wrap = 100 * E8S;
 
     assert_eq!(info.total_icp_deposited, ICP::from_e8s(icp_to_wrap));
+}
+
+#[tokio::test]
+async fn should_refuse_cancel_withdrawal_before_any_call() {
+    let mut water_neuron = WaterNeuron::new().await;
+    let owner = PrincipalId::new_user_test_id(212);
+    let stranger = PrincipalId::new_user_test_id(213);
+    init_wtn_withdrawal_setup(&mut water_neuron).await;
+
+    assert_matches!(
+        water_neuron.nicp_to_icp(owner.0.into(), 10 * E8S).await,
+        Ok(WithdrawalSuccess { .. })
+    );
+    water_neuron.advance_time_and_tick(ONE_DAY_SECONDS).await;
+
+    let withdrawal = water_neuron.get_withdrawal_requests(owner.0).await[0].clone();
+    assert_matches!(
+        withdrawal.status,
+        WithdrawalStatus::WaitingDissolvement { .. }
+    );
+    let withdrawal_neuron_id = withdrawal.request.neuron_id.unwrap();
+    let main_neuron_id = water_neuron.get_info().await.neuron_id_6m.unwrap();
+    assert_ne!(withdrawal_neuron_id, main_neuron_id);
+
+    // An unknown id is refused from local state. Governance answers it with a GovernanceError.
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(stranger, NeuronId { id: u64::MAX })
+            .await,
+        Err(CancelWithdrawalError::RequestNotFound)
+    );
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(stranger, main_neuron_id)
+            .await,
+        Err(CancelWithdrawalError::RequestNotFound)
+    );
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(stranger, withdrawal_neuron_id)
+            .await,
+        Err(CancelWithdrawalError::BadCaller { .. })
+    );
+
+    // The refusals leave the withdrawal untouched and the owner can still cancel it.
+    assert_matches!(
+        water_neuron.get_withdrawal_requests(owner.0).await[0].status,
+        WithdrawalStatus::WaitingDissolvement { neuron_id } if neuron_id == withdrawal_neuron_id
+    );
+    let nicp_balance_before_cancel = water_neuron
+        .balance_of(water_neuron.nicp_ledger_id, owner.0)
+        .await;
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(owner, withdrawal_neuron_id)
+            .await,
+        Ok(_)
+    );
+
+    // A second cancel mints nothing. The status, not the neuron index, refuses it.
+    water_neuron.advance_time_and_tick(60).await;
+    let nicp_balance_after_cancel = water_neuron
+        .balance_of(water_neuron.nicp_ledger_id, owner.0)
+        .await;
+    assert!(nicp_balance_after_cancel > nicp_balance_before_cancel);
+    assert_matches!(
+        water_neuron.get_withdrawal_requests(owner.0).await[0].status,
+        WithdrawalStatus::Cancelled
+    );
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(owner, withdrawal_neuron_id)
+            .await,
+        Err(CancelWithdrawalError::RequestNotFound)
+    );
+    water_neuron.advance_time_and_tick(60).await;
+    assert_eq!(
+        water_neuron
+            .balance_of(water_neuron.nicp_ledger_id, owner.0)
+            .await,
+        nicp_balance_after_cancel
+    );
+}
+
+#[tokio::test]
+async fn should_cancel_withdrawal_from_a_subaccount() {
+    let mut water_neuron = WaterNeuron::new().await;
+    let owner = PrincipalId::new_user_test_id(212);
+    init_wtn_withdrawal_setup(&mut water_neuron).await;
+
+    let subaccount = [7; 32];
+    let owner_subaccount = Account {
+        owner: owner.0,
+        subaccount: Some(subaccount),
+    };
+
+    // Fund the subaccount and let the protocol spend nICP from it.
+    water_neuron
+        .transfer(
+            owner,
+            owner_subaccount,
+            11 * E8S,
+            water_neuron.nicp_ledger_id,
+        )
+        .await;
+    assert_matches!(
+        water_neuron
+            .update::<Result<Nat, icrc_ledger_types::icrc2::approve::ApproveError>>(
+                owner,
+                water_neuron.nicp_ledger_id,
+                "icrc2_approve",
+                icrc_ledger_types::icrc2::approve::ApproveArgs {
+                    from_subaccount: Some(subaccount),
+                    spender: water_neuron.water_neuron_id.into(),
+                    amount: u64::MAX.into(),
+                    expected_allowance: None,
+                    expires_at: None,
+                    fee: None,
+                    memo: None,
+                    created_at_time: None,
+                },
+            )
+            .await,
+        Ok(Ok(_))
+    );
+    assert_matches!(
+        water_neuron
+            .update::<Result<WithdrawalSuccess, ConversionError>>(
+                owner,
+                water_neuron.water_neuron_id,
+                "nicp_to_icp",
+                crate::ConversionArg {
+                    amount_e8s: 10 * E8S,
+                    maybe_subaccount: Some(subaccount),
+                },
+            )
+            .await,
+        Ok(Ok(WithdrawalSuccess { .. }))
+    );
+    water_neuron.advance_time_and_tick(ONE_DAY_SECONDS).await;
+
+    let withdrawal = water_neuron.get_withdrawal_requests(owner_subaccount).await[0].clone();
+    assert_eq!(withdrawal.request.receiver, owner_subaccount);
+    assert_matches!(
+        withdrawal.status,
+        WithdrawalStatus::WaitingDissolvement { .. }
+    );
+    let withdrawal_neuron_id = withdrawal.request.neuron_id.unwrap();
+
+    let nicp_subaccount_before_cancel = water_neuron
+        .balance_of(water_neuron.nicp_ledger_id, owner_subaccount)
+        .await;
+    let nicp_default_before_cancel = water_neuron
+        .balance_of(water_neuron.nicp_ledger_id, owner.0)
+        .await;
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(owner, withdrawal_neuron_id)
+            .await,
+        Ok(_)
+    );
+    water_neuron.advance_time_and_tick(60).await;
+
+    // The nICP returns to the subaccount it was withdrawn from, not to the default account.
+    assert!(
+        water_neuron
+            .balance_of(water_neuron.nicp_ledger_id, owner_subaccount)
+            .await
+            > nicp_subaccount_before_cancel
+    );
+    assert_eq!(
+        water_neuron
+            .balance_of(water_neuron.nicp_ledger_id, owner.0)
+            .await,
+        nicp_default_before_cancel
+    );
 }
 
 #[tokio::test]
@@ -1157,7 +1372,6 @@ async fn should_mirror_all_proposals() {
             .await
             .command
             .unwrap();
-        dbg!(res.clone());
         match res {
             CommandResponse::MakeProposal(_rees) => {}
             _ => panic!("unexpected response"),
@@ -1165,7 +1379,6 @@ async fn should_mirror_all_proposals() {
     }
 
     assert_eq!(water_neuron.get_pending_proposals().await.len(), 3);
-    dbg!(water_neuron.get_pending_proposals().await);
 
     water_neuron.advance_time_and_tick(30 * 60).await;
 

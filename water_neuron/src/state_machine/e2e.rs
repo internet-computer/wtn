@@ -163,10 +163,6 @@ async fn e2e_basic() {
         env.advance_time_and_tick(ONE_HOUR_SECONDS / 4).await;
         env.advance_time_and_tick(4 * ONE_DAY_SECONDS - ONE_HOUR_SECONDS)
             .await;
-        dbg!(
-            neuron_6m_stake_e8s_before_proposal,
-            env.get_info().await.neuron_6m_stake_e8s
-        );
     }
 
     let neuron_6m_stake_e8s_after_proposal = env.get_info().await.neuron_6m_stake_e8s;
@@ -221,14 +217,7 @@ async fn e2e_basic() {
     assert_eq!(info.nicp_share_percent, 10);
     assert_eq!(info.governance_share_percent, 10);
 
-    let info = env.get_info().await;
-    dbg!(info.neuron_6m_stake_e8s, info.tracked_6m_stake);
-
     env.advance_time_and_tick(60).await;
-    dbg!(
-        env.balance_of(env.icp_ledger_id, info.neuron_6m_account)
-            .await
-    );
 
     assert_matches!(
         env.upgrade_canister(
@@ -245,10 +234,6 @@ async fn e2e_basic() {
 
     env.advance_time_and_tick(60).await;
     let info = env.get_info().await;
-    dbg!(
-        env.balance_of(env.icp_ledger_id, info.neuron_6m_account)
-            .await
-    );
     assert_eq!(
         env.balance_of(env.icp_ledger_id, info.neuron_6m_account)
             .await,

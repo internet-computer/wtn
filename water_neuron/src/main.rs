@@ -18,7 +18,7 @@ use water_neuron::nns_types::{NeuronId, ProposalId};
 use water_neuron::numeric::{ICP, WTN};
 use water_neuron::sns_distribution::compute_rewards;
 use water_neuron::state::audit::{process_event, replay_events};
-use water_neuron::state::event::{EventType, GetEventsArg, GetEventsResult};
+use water_neuron::state::event::{EventType, GetEventsArg, GetEventsResult, MAX_EVENTS_PER_QUERY};
 use water_neuron::state::{
     State, TransferStatus, WithdrawalDetails, mutate_state, read_state, replace_state,
 };
@@ -158,7 +158,6 @@ fn timer() {
 
 #[query]
 fn get_events(args: GetEventsArg) -> GetEventsResult {
-    const MAX_EVENTS_PER_QUERY: u64 = 2_000;
     let events = water_neuron::storage::with_event_iter(|it| {
         it.skip(args.start as usize)
             .take(args.length.min(MAX_EVENTS_PER_QUERY) as usize)
@@ -658,7 +657,8 @@ fn http_request(req: HttpRequest) -> HttpResponse {
             .with_body_and_content_length(dashboard)
             .build();
     } else if req.path() == "/metrics" {
-        let mut writer = MetricsEncoder::new(vec![], ic_cdk::api::time() as i64 / 1_000_000);
+        let mut writer =
+            MetricsEncoder::new(vec![], water_neuron::timestamp_nanos() as i64 / 1_000_000);
 
         fn encode_metrics(w: &mut MetricsEncoder<Vec<u8>>) -> std::io::Result<()> {
             const WASM_PAGE_SIZE_IN_BYTES: f64 = 65536.0;
@@ -668,6 +668,21 @@ fn http_request(req: HttpRequest) -> HttpResponse {
                     "cycle_balance",
                     ic_cdk::api::canister_cycle_balance() as f64,
                     "Cycle balance.",
+                )?;
+                w.encode_gauge(
+                    "cycle_balance_liquid",
+                    ic_cdk::api::canister_liquid_cycle_balance() as f64,
+                    "Cycles available to new calls, net of the freezing threshold and reserved cycles.",
+                )?;
+                w.encode_gauge(
+                    "outgoing_calls_in_flight",
+                    water_neuron::calls::calls_in_flight() as f64,
+                    "Inter-canister calls awaiting a reply, each holding back a cycles reservation.",
+                )?;
+                w.encode_counter(
+                    "outgoing_calls_attempted_total",
+                    water_neuron::calls::calls_attempted() as f64,
+                    "Inter-canister calls attempted since the last install or upgrade, including those refused for lack of cycles.",
                 )?;
                 w.encode_gauge(
                     "stable_memory_bytes",
