@@ -1361,7 +1361,6 @@ async fn should_mirror_all_proposals() {
             .await
             .command
             .unwrap();
-        dbg!(res.clone());
         match res {
             CommandResponse::MakeProposal(_rees) => {}
             _ => panic!("unexpected response"),
@@ -1369,7 +1368,6 @@ async fn should_mirror_all_proposals() {
     }
 
     assert_eq!(water_neuron.get_pending_proposals().await.len(), 3);
-    dbg!(water_neuron.get_pending_proposals().await);
 
     water_neuron.advance_time_and_tick(30 * 60).await;
 

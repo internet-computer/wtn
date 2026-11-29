@@ -233,7 +233,7 @@ pub async fn nicp_to_icp(arg: ConversionArg) -> Result<WithdrawalSuccess, Conver
             spender_subaccount: None,
             from: receiver,
             to: Account {
-                owner: ic_cdk::api::canister_self(),
+                owner: crate::self_canister_id(),
                 subaccount: None,
             },
             amount: Nat::from(arg.amount_e8s),

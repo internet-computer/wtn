@@ -105,6 +105,7 @@ pub const CUT_MIN_PERCENT: u64 = 10;
 pub const CUT_MAX_PERCENT: u64 = 100;
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::disallowed_methods)]
 pub fn timestamp_nanos() -> u64 {
     ic_cdk::api::time()
 }
@@ -120,6 +121,7 @@ pub fn timestamp_nanos() -> u64 {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::disallowed_methods)]
 pub fn self_canister_id() -> Principal {
     ic_cdk::api::canister_self()
 }
@@ -461,7 +463,9 @@ pub fn timer() {
                         Err(_) => return,
                     };
 
-                    let _ = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await;
+                    if let Err(error) = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await {
+                        log!(INFO, "[RefreshShortTerm] failed to refresh the 6 month neuron: {error}");
+                    }
                     if let Some(neuron_id_6m) = read_state(|s| s.neuron_id_6m)
                         && let Ok(main_neuron_6m_staked) = fetch_neuron_stake(neuron_id_6m.id).await
                     {
@@ -519,13 +523,17 @@ pub fn timer() {
 }
 
 pub async fn refresh_stakes() {
-    let _ = refresh_neuron(EIGHT_YEARS_NEURON_NONCE).await;
+    if let Err(error) = refresh_neuron(EIGHT_YEARS_NEURON_NONCE).await {
+        log!(INFO, "[refresh_stakes] failed to refresh the 8 year neuron: {error}");
+    }
     if let Some(neuron_id_8y) = read_state(|s| s.neuron_id_8y)
         && let Ok(neuron_8y_stake_e8s) = fetch_neuron_stake(neuron_id_8y.id).await
     {
         mutate_state(|s| s.main_neuron_8y_stake = neuron_8y_stake_e8s);
     }
-    let _ = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await;
+    if let Err(error) = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await {
+        log!(INFO, "[refresh_stakes] failed to refresh the 6 month neuron: {error}");
+    }
     if let Some(neuron_id_6m) = read_state(|s| s.neuron_id_6m)
         && let Ok(main_neuron_6m_staked) = fetch_neuron_stake(neuron_id_6m.id).await
     {
@@ -746,7 +754,7 @@ async fn initialize_main_neuron(
     let target = Account {
         owner: NNS_GOVERNANCE_ID,
         subaccount: Some(compute_neuron_staking_subaccount_bytes(
-            ic_cdk::api::canister_self(),
+            self_canister_id(),
             neuron_nonce,
         )),
     };

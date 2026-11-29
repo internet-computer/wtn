@@ -2,11 +2,14 @@
 //!
 //! Each call holds back a cycles reservation sized for the largest possible reply until the reply
 //! arrives, and `canister_cycle_balance` excludes it. The count recovers the real holdings.
+//!
+//! `water_neuron/clippy.toml` forbids the uncounted calls everywhere but the two wrappers here.
 
 use async_trait::async_trait;
 use candid::Principal;
 use candid::utils::{ArgumentDecoder, ArgumentEncoder};
-use icrc_ledger_client_cdk::{CdkRuntime, Runtime};
+use ic_cdk::call::{Call, CallFailed, Response};
+use icrc_ledger_client_cdk::Runtime;
 use std::cell::Cell;
 
 /// Far above the replica's per-canister callback quota, so only a leaked guard can reach it.
@@ -71,9 +74,23 @@ impl Drop for CallInFlight {
     }
 }
 
+/// `Call::unbounded_wait` with the call counted.
+#[allow(clippy::disallowed_methods)]
+pub async fn unbounded_wait<In: ArgumentEncoder>(
+    canister_id: Principal,
+    method: &str,
+    args: In,
+) -> Result<Response, CallFailed> {
+    let _call = CallInFlight::start();
+    Call::unbounded_wait(canister_id, method)
+        .with_args(&args)
+        .await
+}
+
 /// `CdkRuntime` with the call counted, for `ICRC1Client`.
 pub struct CountingRuntime;
 
+#[allow(clippy::disallowed_types)]
 #[async_trait]
 impl Runtime for CountingRuntime {
     async fn call<In, Out>(
@@ -87,7 +104,9 @@ impl Runtime for CountingRuntime {
         Out: for<'a> ArgumentDecoder<'a>,
     {
         let _call = CallInFlight::start();
-        CdkRuntime.call(id, method, args).await
+        icrc_ledger_client_cdk::CdkRuntime
+            .call(id, method, args)
+            .await
     }
 }
 

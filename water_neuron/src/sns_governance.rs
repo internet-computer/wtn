@@ -7,7 +7,7 @@ use crate::{
     get_rewards_ready_to_be_distributed, is_canister_stopping, mutate_state, process_event,
     read_state, schedule_after, self_canister_id, stable_sub_rewards, timestamp_nanos,
 };
-use crate::calls::{CallInFlight, CountingRuntime};
+use crate::calls::CountingRuntime;
 use async_trait::async_trait;
 use candid::{Nat, Principal};
 use ic_canister_log::log;
@@ -52,9 +52,7 @@ pub struct IcCanisterRuntime {}
 impl CanisterRuntime for IcCanisterRuntime {
     async fn list_neurons(&self, args: ListNeurons) -> Result<ListNeuronsResponse, String> {
         let wtn_governance_id = read_state(|s| s.wtn_governance_id);
-        let _call = CallInFlight::start();
-        ic_cdk::call::Call::unbounded_wait(wtn_governance_id, "list_neurons")
-            .with_arg(args)
+        crate::calls::unbounded_wait(wtn_governance_id, "list_neurons", (args,))
             .await
             .wrap_err()
             .and_then(|r| r.candid().wrap_err())

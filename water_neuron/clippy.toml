@@ -1,0 +1,12 @@
+# Clippy reads the closest clippy.toml only, so the workspace settings are repeated here.
+too-many-arguments-threshold = 12
+
+disallowed-methods = [
+    { path = "ic_cdk::call::Call::unbounded_wait", reason = "use calls::unbounded_wait, which counts the call" },
+    { path = "ic_cdk::call::Call::bounded_wait", reason = "add a counted wrapper to calls.rs first" },
+    { path = "ic_cdk::api::canister_self", reason = "use self_canister_id, which also works off-wasm" },
+    { path = "ic_cdk::api::time", reason = "use timestamp_nanos, which also works off-wasm" },
+]
+disallowed-types = [
+    { path = "icrc_ledger_client_cdk::CdkRuntime", reason = "use calls::CountingRuntime, which counts the call" },
+]
