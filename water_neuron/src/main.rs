@@ -670,6 +670,21 @@ fn http_request(req: HttpRequest) -> HttpResponse {
                     "Cycle balance.",
                 )?;
                 w.encode_gauge(
+                    "cycle_balance_liquid",
+                    ic_cdk::api::canister_liquid_cycle_balance() as f64,
+                    "Cycles available to new calls, net of the freezing threshold and reserved cycles.",
+                )?;
+                w.encode_gauge(
+                    "outgoing_calls_in_flight",
+                    water_neuron::calls::calls_in_flight() as f64,
+                    "Inter-canister calls awaiting a reply, each holding back a cycles reservation.",
+                )?;
+                w.encode_counter(
+                    "outgoing_calls_attempted_total",
+                    water_neuron::calls::calls_attempted() as f64,
+                    "Inter-canister calls attempted since the last install or upgrade, including those refused for lack of cycles.",
+                )?;
+                w.encode_gauge(
                     "stable_memory_bytes",
                     ic_cdk::stable::stable_size() as f64 * WASM_PAGE_SIZE_IN_BYTES,
                     "Size of the stable memory allocated by this canister.",

@@ -25,6 +25,45 @@ use ic_wasm_utils::water_neuron_wasm;
 use icrc_ledger_types::icrc1::account::Account;
 
 #[tokio::test]
+async fn should_count_outgoing_calls_in_metrics() {
+    let water_neuron = WaterNeuron::new().await;
+    water_neuron.advance_time_and_tick(60).await;
+
+    let calls_attempted_before = water_neuron.metric("outgoing_calls_attempted_total").await;
+
+    water_neuron
+        .approve(
+            water_neuron.minter,
+            water_neuron.icp_ledger_id,
+            water_neuron.water_neuron_id.into(),
+        )
+        .await;
+    assert_matches!(
+        water_neuron
+            .icp_to_nicp(water_neuron.minter, 1_000 * E8S)
+            .await,
+        Ok(_)
+    );
+
+    let calls_attempted_after = water_neuron.metric("outgoing_calls_attempted_total").await;
+    let calls_in_flight = water_neuron.metric("outgoing_calls_in_flight").await;
+    assert!(
+        calls_attempted_after > calls_attempted_before,
+        "the deposit's transfer_from was not counted: {calls_attempted_before} -> {calls_attempted_after}"
+    );
+    assert!(calls_in_flight >= 0.0);
+    assert!(calls_in_flight <= calls_attempted_after);
+
+    let cycle_balance = water_neuron.metric("cycle_balance").await;
+    let cycle_balance_liquid = water_neuron.metric("cycle_balance_liquid").await;
+    assert!(cycle_balance_liquid > 0.0);
+    assert!(
+        cycle_balance_liquid <= cycle_balance,
+        "liquid {cycle_balance_liquid} exceeds the balance {cycle_balance}"
+    );
+}
+
+#[tokio::test]
 async fn should_not_cancel_withdrawal_on_conversion_done() {
     let mut water_neuron = WaterNeuron::new().await;
     let caller = PrincipalId::new_user_test_id(212);

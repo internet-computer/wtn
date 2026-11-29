@@ -19,7 +19,8 @@ use ic_sns_governance_api::pb::v1::{
     ManageNeuronResponse as ManageSnsNeuronResponse, manage_neuron::Command as SnsCommand,
 };
 use icp_ledger::protobuf::AccountIdentifier;
-use icrc_ledger_client_cdk::{CdkRuntime, ICRC1Client};
+use crate::calls::{CallInFlight, CountingRuntime};
+use icrc_ledger_client_cdk::ICRC1Client;
 use icrc_ledger_types::icrc1::account::Account;
 use icrc_ledger_types::icrc1::transfer::{TransferArg, TransferError};
 
@@ -42,7 +43,7 @@ pub async fn transfer(
     memo: Option<u64>,
 ) -> Result<u64, TransferError> {
     let client = ICRC1Client {
-        runtime: CdkRuntime,
+        runtime: CountingRuntime,
         ledger_canister_id,
     };
     let block_index = client
@@ -67,7 +68,7 @@ pub async fn balance_of(
     ledger_canister_id: Principal,
 ) -> Result<u64, String> {
     let client = ICRC1Client {
-        runtime: CdkRuntime,
+        runtime: CountingRuntime,
         ledger_canister_id,
     };
     Ok(client
@@ -84,6 +85,7 @@ pub async fn balance_of(
 /// At most this endpoint can return 9_400 neurons following estimations.
 /// As the response size grows following s(n) = 212 * n + 359.
 pub async fn list_neurons(args: ListNeurons) -> Result<ListNeuronsResponse, String> {
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "list_neurons")
         .with_arg(args)
         .await
@@ -94,6 +96,7 @@ pub async fn list_neurons(args: ListNeurons) -> Result<ListNeuronsResponse, Stri
 pub async fn list_proposals(
     args: ListProposalInfoRequest,
 ) -> Result<ListProposalInfoResponse, String> {
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "list_proposals")
         .with_arg(args)
         .await
@@ -108,6 +111,7 @@ pub async fn get_sns_proposal(
     let args = GetProposal {
         proposal_id: Some(ic_sns_governance_api::pb::v1::ProposalId { id: proposal_id }),
     };
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(governance_id, "get_proposal")
         .with_arg(args)
         .await
@@ -129,6 +133,7 @@ pub async fn register_vote(
             vote,
         })),
     };
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "manage_neuron")
         .with_arg(args)
         .await
@@ -145,6 +150,7 @@ pub async fn manage_neuron_sns(
         subaccount,
         command: Some(command),
     };
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(wtn_governance_id, "manage_neuron")
         .with_arg(args)
         .await
@@ -167,6 +173,7 @@ pub async fn follow_neuron(
             }],
         })),
     };
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "manage_neuron")
         .with_arg(args)
         .await
@@ -175,6 +182,7 @@ pub async fn follow_neuron(
 }
 
 pub async fn get_full_neuron(neuron_id: u64) -> Result<Result<Neuron, GovernanceError>, String> {
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "get_full_neuron")
         .with_arg(neuron_id)
         .await
@@ -188,6 +196,7 @@ pub async fn get_full_neuron_by_nonce(
     let subaccount =
         compute_neuron_staking_subaccount_bytes(ic_cdk::api::canister_self(), neuron_nonce);
     let args = NeuronIdOrSubaccount::Subaccount(subaccount.to_vec());
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "get_full_neuron_by_id_or_subaccount")
         .with_arg(args)
         .await
@@ -196,6 +205,7 @@ pub async fn get_full_neuron_by_nonce(
 }
 
 pub async fn get_neuron_ids() -> Result<Vec<u64>, String> {
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "get_neuron_ids")
         .await
         .wrap_err()
@@ -226,6 +236,7 @@ async fn manage_neuron(
         command: Some(command),
     };
 
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "manage_neuron")
         .with_arg(args)
         .await
@@ -439,6 +450,7 @@ pub async fn refresh_neuron(neuron_nonce: u64) -> Result<ManageNeuronResponse, S
             },
         )),
     };
+    let _call = CallInFlight::start();
     ic_cdk::call::Call::unbounded_wait(NNS_GOVERNANCE_ID, "manage_neuron")
         .with_arg(args)
         .await

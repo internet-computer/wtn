@@ -17,7 +17,8 @@ use ic_nns_governance_api::{
     manage_neuron_response::Command as CommandResponse, manage_neuron_response::ConfigureResponse,
     manage_neuron_response::MergeResponse,
 };
-use icrc_ledger_client_cdk::{CdkRuntime, ICRC1Client};
+use crate::calls::CountingRuntime;
+use icrc_ledger_client_cdk::ICRC1Client;
 use icrc_ledger_types::icrc1::account::Account;
 use icrc_ledger_types::icrc2::transfer_from::TransferFromArgs;
 
@@ -195,7 +196,7 @@ pub async fn nicp_to_icp(arg: ConversionArg) -> Result<WithdrawalSuccess, Conver
     }
 
     let client = ICRC1Client {
-        runtime: CdkRuntime,
+        runtime: CountingRuntime,
         ledger_canister_id: read_state(|s| s.nicp_ledger_id),
     };
 
@@ -266,7 +267,7 @@ pub async fn icp_to_nicp(arg: ConversionArg) -> Result<DepositSuccess, Conversio
     }
 
     let client = ICRC1Client {
-        runtime: CdkRuntime,
+        runtime: CountingRuntime,
         ledger_canister_id: ICP_LEDGER_ID,
     };
 
