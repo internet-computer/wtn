@@ -57,7 +57,8 @@ pub async fn cancel_withdrawal(
             })
     }) {
         Some((withdrawal_request, withdrawal_status)) => {
-            if withdrawal_request.receiver != caller.into() {
+            // A principal owns all its subaccounts. The cancel mints back to the full receiver.
+            if withdrawal_request.receiver.owner != caller {
                 return Err(CancelWithdrawalError::BadCaller {
                     message: "Caller is not the owner.".to_string(),
                 });

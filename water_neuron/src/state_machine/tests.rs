@@ -428,6 +428,92 @@ async fn should_refuse_cancel_withdrawal_before_any_call() {
 }
 
 #[tokio::test]
+async fn should_cancel_withdrawal_from_a_subaccount() {
+    let mut water_neuron = WaterNeuron::new().await;
+    let owner = PrincipalId::new_user_test_id(212);
+    init_wtn_withdrawal_setup(&mut water_neuron).await;
+
+    let subaccount = [7; 32];
+    let owner_subaccount = Account {
+        owner: owner.0,
+        subaccount: Some(subaccount),
+    };
+
+    // Fund the subaccount and let the protocol spend nICP from it.
+    water_neuron
+        .transfer(owner, owner_subaccount, 11 * E8S, water_neuron.nicp_ledger_id)
+        .await;
+    assert_matches!(
+        water_neuron
+            .update::<Result<Nat, icrc_ledger_types::icrc2::approve::ApproveError>>(
+                owner,
+                water_neuron.nicp_ledger_id,
+                "icrc2_approve",
+                icrc_ledger_types::icrc2::approve::ApproveArgs {
+                    from_subaccount: Some(subaccount),
+                    spender: water_neuron.water_neuron_id.into(),
+                    amount: u64::MAX.into(),
+                    expected_allowance: None,
+                    expires_at: None,
+                    fee: None,
+                    memo: None,
+                    created_at_time: None,
+                },
+            )
+            .await,
+        Ok(Ok(_))
+    );
+    assert_matches!(
+        water_neuron
+            .update::<Result<WithdrawalSuccess, ConversionError>>(
+                owner,
+                water_neuron.water_neuron_id,
+                "nicp_to_icp",
+                crate::ConversionArg {
+                    amount_e8s: 10 * E8S,
+                    maybe_subaccount: Some(subaccount),
+                },
+            )
+            .await,
+        Ok(Ok(WithdrawalSuccess { .. }))
+    );
+    water_neuron.advance_time_and_tick(ONE_DAY_SECONDS).await;
+
+    let withdrawal = water_neuron.get_withdrawal_requests(owner_subaccount).await[0].clone();
+    assert_eq!(withdrawal.request.receiver, owner_subaccount);
+    assert_matches!(withdrawal.status, WithdrawalStatus::WaitingDissolvement { .. });
+    let withdrawal_neuron_id = withdrawal.request.neuron_id.unwrap();
+
+    let nicp_subaccount_before_cancel = water_neuron
+        .balance_of(water_neuron.nicp_ledger_id, owner_subaccount)
+        .await;
+    let nicp_default_before_cancel = water_neuron
+        .balance_of(water_neuron.nicp_ledger_id, owner.0)
+        .await;
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(owner, withdrawal_neuron_id)
+            .await,
+        Ok(_)
+    );
+    water_neuron.advance_time_and_tick(60).await;
+
+    // The nICP returns to the subaccount it was withdrawn from, not to the default account.
+    assert!(
+        water_neuron
+            .balance_of(water_neuron.nicp_ledger_id, owner_subaccount)
+            .await
+            > nicp_subaccount_before_cancel
+    );
+    assert_eq!(
+        water_neuron
+            .balance_of(water_neuron.nicp_ledger_id, owner.0)
+            .await,
+        nicp_default_before_cancel
+    );
+}
+
+#[tokio::test]
 async fn should_cancel_withdrawal() {
     let mut water_neuron = WaterNeuron::new().await;
     let caller = PrincipalId::new_user_test_id(212);
