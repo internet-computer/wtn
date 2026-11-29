@@ -349,6 +349,58 @@ async fn should_cancel_withdrawal_while_voting() {
 }
 
 #[tokio::test]
+async fn should_refuse_cancel_withdrawal_before_any_call() {
+    let mut water_neuron = WaterNeuron::new().await;
+    let owner = PrincipalId::new_user_test_id(212);
+    let stranger = PrincipalId::new_user_test_id(213);
+    init_wtn_withdrawal_setup(&mut water_neuron).await;
+
+    assert_matches!(
+        water_neuron.nicp_to_icp(owner.0.into(), 10 * E8S).await,
+        Ok(WithdrawalSuccess { .. })
+    );
+    water_neuron.advance_time_and_tick(ONE_DAY_SECONDS).await;
+
+    let withdrawal = water_neuron.get_withdrawal_requests(owner.0).await[0].clone();
+    assert_matches!(withdrawal.status, WithdrawalStatus::WaitingDissolvement { .. });
+    let withdrawal_neuron_id = withdrawal.request.neuron_id.unwrap();
+    let main_neuron_id = water_neuron.get_info().await.neuron_id_6m.unwrap();
+    assert_ne!(withdrawal_neuron_id, main_neuron_id);
+
+    // An unknown id is refused from local state. Governance answers it with a GovernanceError.
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(stranger, NeuronId { id: u64::MAX })
+            .await,
+        Err(CancelWithdrawalError::RequestNotFound)
+    );
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(stranger, main_neuron_id)
+            .await,
+        Err(CancelWithdrawalError::RequestNotFound)
+    );
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(stranger, withdrawal_neuron_id)
+            .await,
+        Err(CancelWithdrawalError::BadCaller { .. })
+    );
+
+    // The refusals leave the withdrawal untouched and the owner can still cancel it.
+    assert_matches!(
+        water_neuron.get_withdrawal_requests(owner.0).await[0].status,
+        WithdrawalStatus::WaitingDissolvement { neuron_id } if neuron_id == withdrawal_neuron_id
+    );
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(owner, withdrawal_neuron_id)
+            .await,
+        Ok(_)
+    );
+}
+
+#[tokio::test]
 async fn should_cancel_withdrawal() {
     let mut water_neuron = WaterNeuron::new().await;
     let caller = PrincipalId::new_user_test_id(212);

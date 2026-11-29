@@ -175,6 +175,8 @@ pub struct State {
     pub withdrawal_to_disburse: BTreeSet<WithdrawalId>,
     pub withdrawal_finalized: BTreeMap<WithdrawalId, u64>,
     pub withdrawal_id_to_request: BTreeMap<WithdrawalId, WithdrawalRequest>,
+    /// Every withdrawal neuron ever split, finished ones included, so a lookup can tell a finished
+    /// withdrawal from an unknown neuron.
     pub neuron_id_to_withdrawal_id: BTreeMap<NeuronId, WithdrawalId>,
 
     // Cancel Withdrawal
@@ -656,7 +658,6 @@ impl State {
             .clone();
 
         self.withdrawal_cancelled.insert(*withdrawal_id);
-        assert!(self.neuron_id_to_withdrawal_id.remove(&neuron_id).is_some());
 
         // Merging the neurons costs two times the ICP ledger transaction fee.
         // Once to calculate the effects of merging two neurons (step 1).
@@ -734,7 +735,10 @@ impl State {
                 .is_none()
         );
         assert!(self.to_disburse.remove(&neuron_id).is_some());
-        assert!(self.neuron_id_to_withdrawal_id.remove(&neuron_id).is_some());
+        assert_eq!(
+            self.neuron_id_to_withdrawal_id.get(&neuron_id),
+            Some(&withdrawal_id)
+        );
     }
 
     pub fn record_disbursed_maturity_neuron(&mut self, neuron_id: NeuronId, block_index: u64) {
