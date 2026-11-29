@@ -21,6 +21,8 @@ use strum_macros::EnumIter;
 pub mod audit;
 pub mod event;
 #[cfg(test)]
+mod mainnet_replay;
+#[cfg(test)]
 pub mod tests;
 
 thread_local! {
@@ -753,7 +755,7 @@ impl State {
                 neuron_id,
                 DisburseRequest {
                     receiver: Account {
-                        owner: ic_cdk::api::canister_self(),
+                        owner: self_canister_id(),
                         subaccount: Some(neuron_kind.to_subaccount()),
                     },
                     neuron_id,

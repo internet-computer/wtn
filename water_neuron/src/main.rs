@@ -18,7 +18,9 @@ use water_neuron::nns_types::{NeuronId, ProposalId};
 use water_neuron::numeric::{ICP, WTN};
 use water_neuron::sns_distribution::compute_rewards;
 use water_neuron::state::audit::{process_event, replay_events};
-use water_neuron::state::event::{EventType, GetEventsArg, GetEventsResult};
+use water_neuron::state::event::{
+    EventType, GetEventsArg, GetEventsResult, MAX_EVENTS_PER_QUERY,
+};
 use water_neuron::state::{
     State, TransferStatus, WithdrawalDetails, mutate_state, read_state, replace_state,
 };
@@ -158,7 +160,6 @@ fn timer() {
 
 #[query]
 fn get_events(args: GetEventsArg) -> GetEventsResult {
-    const MAX_EVENTS_PER_QUERY: u64 = 2_000;
     let events = water_neuron::storage::with_event_iter(|it| {
         it.skip(args.start as usize)
             .take(args.length.min(MAX_EVENTS_PER_QUERY) as usize)

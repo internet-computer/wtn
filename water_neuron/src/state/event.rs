@@ -147,6 +147,9 @@ pub struct GetEventsResult {
     pub total_event_count: u64,
 }
 
+/// Most events `get_events` returns per call. The mainnet event fetcher pages by it.
+pub const MAX_EVENTS_PER_QUERY: u64 = 2_000;
+
 #[derive(candid::CandidType, Deserialize)]
 pub struct GetEventsArg {
     pub start: u64,
