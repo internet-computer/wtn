@@ -503,27 +503,6 @@ impl State {
         assert!(self.airdrop.remove(&caller).is_some());
     }
 
-    pub fn record_pending_neuron_transfer(&mut self, amount: u64, receiver: Account) {
-        let transfer_id = self.increment_transfer_id();
-        let unit = Unit::WTN;
-        assert!(amount >= unit.fee());
-
-        assert_eq!(
-            self.pending_transfers.insert(
-                transfer_id,
-                PendingTransfer {
-                    transfer_id,
-                    from_subaccount: None,
-                    amount,
-                    receiver,
-                    unit,
-                    memo: None
-                }
-            ),
-            None
-        );
-    }
-
     pub fn record_icp_pending_transfer(
         &mut self,
         from_subaccount: [u8; 32],

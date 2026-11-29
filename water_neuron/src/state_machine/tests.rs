@@ -392,11 +392,38 @@ async fn should_refuse_cancel_withdrawal_before_any_call() {
         water_neuron.get_withdrawal_requests(owner.0).await[0].status,
         WithdrawalStatus::WaitingDissolvement { neuron_id } if neuron_id == withdrawal_neuron_id
     );
+    let nicp_balance_before_cancel = water_neuron
+        .balance_of(water_neuron.nicp_ledger_id, owner.0)
+        .await;
     assert_matches!(
         water_neuron
             .cancel_withdrawal(owner, withdrawal_neuron_id)
             .await,
         Ok(_)
+    );
+
+    // A second cancel mints nothing. The status, not the neuron index, refuses it.
+    water_neuron.advance_time_and_tick(60).await;
+    let nicp_balance_after_cancel = water_neuron
+        .balance_of(water_neuron.nicp_ledger_id, owner.0)
+        .await;
+    assert!(nicp_balance_after_cancel > nicp_balance_before_cancel);
+    assert_matches!(
+        water_neuron.get_withdrawal_requests(owner.0).await[0].status,
+        WithdrawalStatus::Cancelled
+    );
+    assert_matches!(
+        water_neuron
+            .cancel_withdrawal(owner, withdrawal_neuron_id)
+            .await,
+        Err(CancelWithdrawalError::RequestNotFound)
+    );
+    water_neuron.advance_time_and_tick(60).await;
+    assert_eq!(
+        water_neuron
+            .balance_of(water_neuron.nicp_ledger_id, owner.0)
+            .await,
+        nicp_balance_after_cancel
     );
 }
 
