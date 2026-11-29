@@ -1,3 +1,4 @@
+use crate::calls::CountingRuntime;
 use crate::compute_neuron_staking_subaccount_bytes;
 use crate::nns_types::{NeuronId, ProposalId};
 use crate::state::{NNS_GOVERNANCE_ID, SIX_MONTHS_NEURON_NONCE, read_state};
@@ -19,7 +20,6 @@ use ic_sns_governance_api::pb::v1::{
     ManageNeuronResponse as ManageSnsNeuronResponse, manage_neuron::Command as SnsCommand,
 };
 use icp_ledger::protobuf::AccountIdentifier;
-use crate::calls::CountingRuntime;
 use icrc_ledger_client_cdk::ICRC1Client;
 use icrc_ledger_types::icrc1::account::Account;
 use icrc_ledger_types::icrc1::transfer::{TransferArg, TransferError};
@@ -187,9 +187,9 @@ pub async fn get_full_neuron_by_nonce(
         "get_full_neuron_by_id_or_subaccount",
         (args,),
     )
-        .await
-        .wrap_err()
-        .and_then(|r| r.candid().wrap_err())
+    .await
+    .wrap_err()
+    .and_then(|r| r.candid().wrap_err())
 }
 
 pub async fn get_neuron_ids() -> Result<Vec<u64>, String> {
@@ -427,9 +427,7 @@ pub async fn refresh_neuron(neuron_nonce: u64) -> Result<ManageNeuronResponse, S
         command: Some(ManageNeuronProposalCommand::ClaimOrRefresh(
             ClaimOrRefresh {
                 by: Some(By::MemoAndController(MemoAndController {
-                    controller: Some(ic_base_types::PrincipalId::from(
-                        crate::self_canister_id(),
-                    )),
+                    controller: Some(ic_base_types::PrincipalId::from(crate::self_canister_id())),
                     memo: neuron_nonce,
                 })),
             },

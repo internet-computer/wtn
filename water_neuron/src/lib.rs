@@ -464,7 +464,10 @@ pub fn timer() {
                     };
 
                     if let Err(error) = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await {
-                        log!(INFO, "[RefreshShortTerm] failed to refresh the 6 month neuron: {error}");
+                        log!(
+                            INFO,
+                            "[RefreshShortTerm] failed to refresh the 6 month neuron: {error}"
+                        );
                     }
                     if let Some(neuron_id_6m) = read_state(|s| s.neuron_id_6m)
                         && let Ok(main_neuron_6m_staked) = fetch_neuron_stake(neuron_id_6m.id).await
@@ -524,7 +527,10 @@ pub fn timer() {
 
 pub async fn refresh_stakes() {
     if let Err(error) = refresh_neuron(EIGHT_YEARS_NEURON_NONCE).await {
-        log!(INFO, "[refresh_stakes] failed to refresh the 8 year neuron: {error}");
+        log!(
+            INFO,
+            "[refresh_stakes] failed to refresh the 8 year neuron: {error}"
+        );
     }
     if let Some(neuron_id_8y) = read_state(|s| s.neuron_id_8y)
         && let Ok(neuron_8y_stake_e8s) = fetch_neuron_stake(neuron_id_8y.id).await
@@ -532,7 +538,10 @@ pub async fn refresh_stakes() {
         mutate_state(|s| s.main_neuron_8y_stake = neuron_8y_stake_e8s);
     }
     if let Err(error) = refresh_neuron(SIX_MONTHS_NEURON_NONCE).await {
-        log!(INFO, "[refresh_stakes] failed to refresh the 6 month neuron: {error}");
+        log!(
+            INFO,
+            "[refresh_stakes] failed to refresh the 6 month neuron: {error}"
+        );
     }
     if let Some(neuron_id_6m) = read_state(|s| s.neuron_id_6m)
         && let Ok(main_neuron_6m_staked) = fetch_neuron_stake(neuron_id_6m.id).await
@@ -620,7 +629,10 @@ enum TransferAction {
     Skip,
     /// Left pending, so an upgrade can still pay it.
     Hold,
-    Send { amount_e8s: u64, fee_e8s: u64 },
+    Send {
+        amount_e8s: u64,
+        fee_e8s: u64,
+    },
 }
 
 /// Each unit leaves the queue only for the receivers its creators record. Anything else is
@@ -1431,16 +1443,15 @@ mod test {
         use crate::state::NNS_GOVERNANCE_ID;
         use crate::{TransferAction, transfer_action};
 
-        let transfer = |transfer_id: u64, amount: u64, receiver: Account, unit: Unit| {
-            PendingTransfer {
+        let transfer =
+            |transfer_id: u64, amount: u64, receiver: Account, unit: Unit| PendingTransfer {
                 transfer_id,
                 from_subaccount: None,
                 memo: None,
                 amount,
                 receiver,
                 unit,
-            }
-        };
+            };
         let user: Account = Principal::from_slice(&[7]).into();
         let user_other: Account = Principal::from_slice(&[8]).into();
         let governance: Account = NNS_GOVERNANCE_ID.into();
@@ -1496,12 +1507,18 @@ mod test {
         );
         // An unrecorded nICP receiver is held, since the mint is already counted as circulating.
         assert_eq!(
-            transfer_action(&transfer(transfer_id_recorded + 1, E8S, user, Unit::NICP), &state),
+            transfer_action(
+                &transfer(transfer_id_recorded + 1, E8S, user, Unit::NICP),
+                &state
+            ),
             TransferAction::Hold
         );
         for receiver in [user_other, governance] {
             assert_eq!(
-                transfer_action(&transfer(transfer_id_recorded, E8S, receiver, Unit::NICP), &state),
+                transfer_action(
+                    &transfer(transfer_id_recorded, E8S, receiver, Unit::NICP),
+                    &state
+                ),
                 TransferAction::Hold
             );
         }

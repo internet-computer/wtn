@@ -11,9 +11,9 @@ use crate::{
 };
 use assert_matches::assert_matches;
 use candid::{CandidType, Deserialize, Encode, Nat, Principal};
-use ic_http_types::{HttpRequest, HttpResponse};
 use cycles_minting_canister::CyclesCanisterInitPayload;
 use ic_base_types::PrincipalId;
+use ic_http_types::{HttpRequest, HttpResponse};
 use ic_icrc1_ledger::{
     ArchiveOptions, InitArgs as LedgerInitArgs, InitArgsBuilder as LedgerInitArgsBuilder,
     LedgerArgument,

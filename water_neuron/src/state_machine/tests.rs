@@ -362,7 +362,10 @@ async fn should_refuse_cancel_withdrawal_before_any_call() {
     water_neuron.advance_time_and_tick(ONE_DAY_SECONDS).await;
 
     let withdrawal = water_neuron.get_withdrawal_requests(owner.0).await[0].clone();
-    assert_matches!(withdrawal.status, WithdrawalStatus::WaitingDissolvement { .. });
+    assert_matches!(
+        withdrawal.status,
+        WithdrawalStatus::WaitingDissolvement { .. }
+    );
     let withdrawal_neuron_id = withdrawal.request.neuron_id.unwrap();
     let main_neuron_id = water_neuron.get_info().await.neuron_id_6m.unwrap();
     assert_ne!(withdrawal_neuron_id, main_neuron_id);
@@ -441,7 +444,12 @@ async fn should_cancel_withdrawal_from_a_subaccount() {
 
     // Fund the subaccount and let the protocol spend nICP from it.
     water_neuron
-        .transfer(owner, owner_subaccount, 11 * E8S, water_neuron.nicp_ledger_id)
+        .transfer(
+            owner,
+            owner_subaccount,
+            11 * E8S,
+            water_neuron.nicp_ledger_id,
+        )
         .await;
     assert_matches!(
         water_neuron
@@ -481,7 +489,10 @@ async fn should_cancel_withdrawal_from_a_subaccount() {
 
     let withdrawal = water_neuron.get_withdrawal_requests(owner_subaccount).await[0].clone();
     assert_eq!(withdrawal.request.receiver, owner_subaccount);
-    assert_matches!(withdrawal.status, WithdrawalStatus::WaitingDissolvement { .. });
+    assert_matches!(
+        withdrawal.status,
+        WithdrawalStatus::WaitingDissolvement { .. }
+    );
     let withdrawal_neuron_id = withdrawal.request.neuron_id.unwrap();
 
     let nicp_subaccount_before_cancel = water_neuron

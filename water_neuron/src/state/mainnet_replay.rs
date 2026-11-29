@@ -9,15 +9,12 @@ use std::path::{Path, PathBuf};
 const PAGES_MAX: u64 = 10_000;
 
 fn decode_page(path: &Path) -> GetEventsResult {
-    let bytes =
-        std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    Decode!(&bytes, GetEventsResult)
-        .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    Decode!(&bytes, GetEventsResult).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 fn read_cached_events() -> Vec<Event> {
-    let directory =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test_resources/mainnet_events");
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test_resources/mainnet_events");
     assert!(
         directory.is_dir(),
         "no cached events in {}, run scripts/replay_mainnet_events.sh",

@@ -18,9 +18,7 @@ use water_neuron::nns_types::{NeuronId, ProposalId};
 use water_neuron::numeric::{ICP, WTN};
 use water_neuron::sns_distribution::compute_rewards;
 use water_neuron::state::audit::{process_event, replay_events};
-use water_neuron::state::event::{
-    EventType, GetEventsArg, GetEventsResult, MAX_EVENTS_PER_QUERY,
-};
+use water_neuron::state::event::{EventType, GetEventsArg, GetEventsResult, MAX_EVENTS_PER_QUERY};
 use water_neuron::state::{
     State, TransferStatus, WithdrawalDetails, mutate_state, read_state, replace_state,
 };
@@ -659,10 +657,8 @@ fn http_request(req: HttpRequest) -> HttpResponse {
             .with_body_and_content_length(dashboard)
             .build();
     } else if req.path() == "/metrics" {
-        let mut writer = MetricsEncoder::new(
-            vec![],
-            water_neuron::timestamp_nanos() as i64 / 1_000_000,
-        );
+        let mut writer =
+            MetricsEncoder::new(vec![], water_neuron::timestamp_nanos() as i64 / 1_000_000);
 
         fn encode_metrics(w: &mut MetricsEncoder<Vec<u8>>) -> std::io::Result<()> {
             const WASM_PAGE_SIZE_IN_BYTES: f64 = 65536.0;
